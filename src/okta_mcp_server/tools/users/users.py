@@ -13,7 +13,6 @@ from mcp.types import ToolAnnotations
 
 from okta_mcp_server.server import mcp
 from okta_mcp_server.utils.client import get_okta_client
-from okta_mcp_server.utils.confirmation import request_confirmation
 from okta_mcp_server.utils.pagination import build_query_params, create_paginated_response, paginate_all_results
 from okta_mcp_server.utils.serialization import serialize_okta_object
 
@@ -270,10 +269,6 @@ async def deactivate_user(user_id: str, ctx: Context = None) -> list:
     """
     logger.info(f"Deactivating user with ID: {user_id}")
 
-    refusal = await request_confirmation(ctx, f"Deactivate user {user_id} and revoke their application access?")
-    if refusal is not None:
-        return [refusal]
-
     manager = ctx.request_context.lifespan_context.okta_auth_manager
 
     try:
@@ -306,10 +301,6 @@ async def delete_deactivated_user(user_id: str, ctx: Context = None) -> list:
         List containing the result of the deletion operation.
     """
     logger.info(f"Deleting deactivated user with ID: {user_id}")
-
-    refusal = await request_confirmation(ctx, f"Permanently delete deactivated user {user_id}?")
-    if refusal is not None:
-        return [refusal]
 
     manager = ctx.request_context.lifespan_context.okta_auth_manager
 
