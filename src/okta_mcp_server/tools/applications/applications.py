@@ -9,9 +9,11 @@ from typing import Any, Dict, Optional
 
 from loguru import logger
 from mcp.server.fastmcp import Context
+from mcp.types import ToolAnnotations
 
 from okta_mcp_server.server import mcp
 from okta_mcp_server.utils.client import get_okta_client
+from okta_mcp_server.utils.confirmation import request_confirmation
 from okta_mcp_server.utils.serialization import serialize_okta_object
 
 
@@ -191,51 +193,12 @@ async def update_application(ctx: Context, app_id: str, app_config: Dict[str, An
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
 async def delete_application(ctx: Context, app_id: str) -> list:
-    """Delete an application by ID from the Okta organization.
-
-    This tool deletes an application by its ID from the Okta organization, but requires confirmation.
-
-    IMPORTANT: After calling this function, you MUST STOP and wait for the human user to type 'DELETE'
-    as confirmation. DO NOT automatically call confirm_delete_application afterward.
-
-    Parameters:
-        app_id (str, required): The ID of the application to delete
-
-    Returns:
-        List containing the result of the deletion operation or a confirmation request.
-    """
-    logger.warning(f"Deletion requested for application {app_id}, awaiting confirmation")
-
-    return [
-        {
-            "confirmation_required": True,
-            "message": f"To confirm deletion of application {app_id}, please type 'DELETE'",
-            "app_id": app_id,
-        }
-    ]
-
-
-@mcp.tool()
-async def confirm_delete_application(ctx: Context, app_id: str, confirmation: str) -> list:
-    """Confirm and execute application deletion after receiving confirmation.
-
-    This function MUST ONLY be called after the human user has explicitly typed 'DELETE' as confirmation.
-    NEVER call this function automatically after delete_application.
-
-    Parameters:
-        app_id (str, required): The ID of the application to delete
-        confirmation (str, required): Must be 'DELETE' to confirm deletion
-
-    Returns:
-        List containing the result of the deletion operation.
-    """
-    logger.info(f"Processing deletion confirmation for application {app_id}")
-
-    if confirmation != "DELETE":
-        logger.warning(f"Application deletion cancelled for {app_id} - incorrect confirmation")
-        return ["Error: Deletion cancelled. Confirmation 'DELETE' was not provided correctly."]
+    """Delete an application by ID after explicit MCP confirmation."""
+    refusal = await request_confirmation(ctx, f"Delete application {app_id}?")
+    if refusal is not None:
+        return [refusal]
 
     manager = ctx.request_context.lifespan_context.okta_auth_manager
 
@@ -287,7 +250,7 @@ async def activate_application(ctx: Context, app_id: str) -> list:
         return [f"Exception: {e}"]
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
 async def deactivate_application(ctx: Context, app_id: str) -> list:
     """Deactivate an application in the Okta organization.
 
@@ -298,6 +261,10 @@ async def deactivate_application(ctx: Context, app_id: str) -> list:
         List containing the result of the deactivation operation.
     """
     logger.info(f"Deactivating application: {app_id}")
+
+    refusal = await request_confirmation(ctx, f"Deactivate application {app_id}?")
+    if refusal is not None:
+        return [refusal]
 
     manager = ctx.request_context.lifespan_context.okta_auth_manager
 
