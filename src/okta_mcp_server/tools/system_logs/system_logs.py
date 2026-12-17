@@ -13,7 +13,7 @@ from mcp.server.fastmcp import Context
 from okta_mcp_server.server import mcp
 from okta_mcp_server.utils.client import get_okta_client
 from okta_mcp_server.utils.pagination import build_query_params, create_paginated_response, paginate_all_results
-from okta_mcp_server.utils.serialization import serialize_okta_object
+from okta_mcp_server.utils.untrusted import mark_log_response
 
 
 @mcp.tool()
@@ -82,30 +82,12 @@ async def get_logs(
             logger.error(f"Okta API error while retrieving system logs: {err}")
             return {"error": f"Error: {err}"}
 
-        if not logs:
-            logger.info("No system logs found")
-            return create_paginated_response([], response, fetch_all)
+        pagination_info = None
+        if logs and fetch_all and response and hasattr(response, "has_next") and response.has_next():
+            logs, pagination_info = await paginate_all_results(response, logs)
 
-        log_count = len(logs)
-        logger.debug(f"Retrieved {log_count} system log entries in first page")
-
-        if log_count > 0:
-            logger.debug(f"First log entry timestamp: {logs[0].published if hasattr(logs[0], 'published') else 'N/A'}")
-            logger.debug(f"Log types found: {set(log.eventType for log in logs[:10] if hasattr(log, 'eventType'))}")
-
-        if fetch_all and response and hasattr(response, "has_next") and response.has_next():
-            logger.info(f"fetch_all=True, auto-paginating from initial {log_count} log entries")
-            all_logs, pagination_info = await paginate_all_results(response, logs)
-
-            logger.info(
-                f"Successfully retrieved {len(all_logs)} log entries across {pagination_info['pages_fetched']} pages"
-            )
-            return create_paginated_response(
-                serialize_okta_object(all_logs), response, fetch_all_used=True, pagination_info=pagination_info
-            )
-        else:
-            logger.info(f"Successfully retrieved {log_count} system log entries")
-            return create_paginated_response(serialize_okta_object(logs), response, fetch_all_used=fetch_all)
+        result = create_paginated_response(logs or [], response, fetch_all, pagination_info)
+        return mark_log_response(result)
 
     except Exception as e:
         logger.error(f"Exception while retrieving system logs: {type(e).__name__}: {e}")
