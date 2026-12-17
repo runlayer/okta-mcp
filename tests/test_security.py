@@ -5,7 +5,6 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import ElicitResult, ErrorData
 from okta.models.log_event import LogEvent
 
 from okta_mcp_server import server
@@ -15,16 +14,19 @@ from okta_mcp_server.tools.policies import policies
 from okta_mcp_server.tools.system_logs import system_logs
 from okta_mcp_server.tools.users import users
 
-ACTIONS = {
+DIRECT_ACTIONS = {
     "deactivate_user": {"user_id": "00uTest"},
     "delete_deactivated_user": {"user_id": "00uTest"},
-    "delete_group": {"group_id": "00gTest"},
-    "delete_application": {"app_id": "0oaTest"},
     "deactivate_application": {"app_id": "0oaTest"},
     "delete_policy": {"policy_id": "00pTest"},
     "deactivate_policy": {"policy_id": "00pTest"},
     "delete_policy_rule": {"policy_id": "00pTest", "rule_id": "0prTest"},
     "deactivate_policy_rule": {"policy_id": "00pTest", "rule_id": "0prTest"},
+}
+
+TWO_STEP_ACTIONS = {
+    "delete_group": {"group_id": "00gTest"},
+    "delete_application": {"app_id": "0oaTest"},
 }
 
 
@@ -42,53 +44,50 @@ class SecurityTest(IsolatedAsyncioTestCase):
         self.assertFalse(result.isError, result.content)
         return json.loads(result.content[0].text)
 
-    async def test_no_callable_confirmation_shortcut(self):
+    async def test_destructive_tools_remain_visible_to_gateway_policies(self):
+        expected = set(DIRECT_ACTIONS) | set(TWO_STEP_ACTIONS) | {f"confirm_{name}" for name in TWO_STEP_ACTIONS}
         async with create_connected_server_and_client_session(server.mcp) as session:
-            tools = (await session.list_tools()).tools
-            self.assertFalse([t.name for t in tools if t.name.startswith("confirm_delete_")])
-            self.assertEqual({t.name for t in tools if t.name.startswith(("delete_", "deactivate_"))}, set(ACTIONS))
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            for name in expected:
+                with self.subTest(tool=name):
+                    self.assertIs(tools[name].annotations.destructiveHint, True)
+                    self.assertIs(tools[name].annotations.readOnlyHint, False)
 
-    async def test_no_elicitation_never_contacts_okta(self):
+    async def test_direct_operations_without_elicitation(self):
         async with create_connected_server_and_client_session(server.mcp) as session:
-            for name, args in ACTIONS.items():
+            for name, args in DIRECT_ACTIONS.items():
                 with self.subTest(tool=name):
-                    response = await self.call(session, name, args)
-                    self.assertIs(response["performed"], False)
-                    self.assertIs(response["confirmation_unavailable"], True)
-            self.connect.assert_not_awaited()
-
-    async def test_declined_cancelled_invalid_or_failed_confirmation(self):
-        callback = AsyncMock()
-        async with create_connected_server_and_client_session(server.mcp, elicitation_callback=callback) as session:
-            for reply in (
-                ElicitResult(action="decline"),
-                ElicitResult(action="cancel"),
-                ElicitResult(action="accept", content={"confirm": False}),
-                ElicitResult(action="accept", content={"confirm": "true"}),
-                ErrorData(code=-32601, message="Unsupported"),
-            ):
-                with self.subTest(reply=reply):
-                    callback.return_value = reply
-                    response = await self.call(session, "deactivate_user", ACTIONS["deactivate_user"])
-                    self.assertIs(response["performed"], False)
-            self.connect.assert_not_awaited()
-
-    async def test_each_action_requires_a_fresh_prompt_naming_its_target(self):
-        callback = AsyncMock(return_value=ElicitResult(action="accept", content={"confirm": True}))
-        async with create_connected_server_and_client_session(server.mcp, elicitation_callback=callback) as session:
-            for name, args in ACTIONS.items():
-                with self.subTest(tool=name):
-                    callback.reset_mock()
                     method = getattr(
                         self.client, "deactivate_or_delete_user" if name == "delete_deactivated_user" else name
                     )
                     method.return_value = (None, None)
                     result = await session.call_tool(name, args)
                     self.assertFalse(result.isError, result.content)
-                    callback.assert_awaited_once()
-                    prompt = callback.await_args.args[1]
-                    for identifier in args.values():
-                        self.assertIn(identifier, prompt.message)
+                    self.assertNotIn("error", result.content[0].text.lower())
+                    method.assert_awaited_once_with(*args.values())
+
+    async def test_group_and_application_delete_require_literal_confirmation(self):
+        async with create_connected_server_and_client_session(server.mcp) as session:
+            for name, args in TWO_STEP_ACTIONS.items():
+                with self.subTest(tool=name):
+                    self.connect.reset_mock()
+                    method = getattr(self.client, name)
+                    method.return_value = (None, None)
+                    prompt = await self.call(session, name, args)
+                    self.assertIs(prompt["confirmation_required"], True)
+                    for key, value in args.items():
+                        self.assertEqual(prompt[key], value)
+                    confirm = f"confirm_{name}"
+                    missing = await session.call_tool(confirm, args)
+                    self.assertTrue(missing.isError)
+                    for invalid in ("", "delete", "DELETE ", "yes"):
+                        result = await session.call_tool(confirm, {**args, "confirmation": invalid})
+                        self.assertIn("cancelled", result.content[0].text.lower())
+                    self.connect.assert_not_awaited()
+                    method.assert_not_awaited()
+                    result = await session.call_tool(confirm, {**args, "confirmation": "DELETE"})
+                    self.assertFalse(result.isError, result.content)
+                    self.assertIn("successfully", result.content[0].text)
                     method.assert_awaited_once_with(*args.values())
 
     async def test_log_boundaries_on_single_and_multiple_pages(self):

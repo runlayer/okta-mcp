@@ -13,7 +13,6 @@ from mcp.types import ToolAnnotations
 
 from okta_mcp_server.server import mcp
 from okta_mcp_server.utils.client import get_okta_client
-from okta_mcp_server.utils.confirmation import request_confirmation
 
 
 @mcp.tool()
@@ -184,10 +183,6 @@ async def delete_policy(ctx: Context, policy_id: str) -> Dict[str, Any]:
     Returns:
         Dict with success status.
     """
-    refusal = await request_confirmation(ctx, f"Delete policy {policy_id}?")
-    if refusal is not None:
-        return refusal
-
     manager = ctx.request_context.lifespan_context.okta_auth_manager
     okta_client = await get_okta_client(manager)
 
@@ -242,10 +237,6 @@ async def deactivate_policy(ctx: Context, policy_id: str) -> Dict[str, Any]:
     Returns:
         Dict with success status.
     """
-    refusal = await request_confirmation(ctx, f"Deactivate policy {policy_id}?")
-    if refusal is not None:
-        return refusal
-
     manager = ctx.request_context.lifespan_context.okta_auth_manager
     okta_client = await get_okta_client(manager)
 
@@ -405,10 +396,6 @@ async def delete_policy_rule(ctx: Context, policy_id: str, rule_id: str) -> Dict
     Returns:
         Dict with success status.
     """
-    refusal = await request_confirmation(ctx, f"Delete rule {rule_id} from policy {policy_id}?")
-    if refusal is not None:
-        return refusal
-
     manager = ctx.request_context.lifespan_context.okta_auth_manager
     okta_client = await get_okta_client(manager)
 
@@ -465,10 +452,6 @@ async def deactivate_policy_rule(ctx: Context, policy_id: str, rule_id: str) -> 
     Returns:
         Dict with success status.
     """
-    refusal = await request_confirmation(ctx, f"Deactivate rule {rule_id} in policy {policy_id}?")
-    if refusal is not None:
-        return refusal
-
     manager = ctx.request_context.lifespan_context.okta_auth_manager
     okta_client = await get_okta_client(manager)
 
